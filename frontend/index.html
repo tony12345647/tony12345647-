@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🍣 壽司點餐系統</title>
+<style>
+  :root { --bg:#0f1320; --card:#1a2030; --line:#2a3145; --txt:#e8ecf4; --sub:#8a94ad;
+          --pri:#ff7a59; --ok:#34d399; --warn:#fbbf24; --blue:#60a5fa; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"Segoe UI","Microsoft JhengHei",sans-serif;
+         background:var(--bg); color:var(--txt); }
+  header { padding:14px 20px; background:#141927; border-bottom:1px solid var(--line);
+           display:flex; align-items:center; gap:16px; position:sticky; top:0; z-index:10; }
+  header h1 { font-size:18px; margin:0; }
+  .tabs { display:flex; gap:8px; }
+  .tab { padding:8px 16px; border:1px solid var(--line); background:transparent; color:var(--sub);
+         border-radius:10px; cursor:pointer; font-size:14px; }
+  .tab.active { background:var(--pri); color:#fff; border-color:var(--pri); font-weight:600; }
+  .status { margin-left:auto; font-size:12px; color:var(--sub); }
+  main { padding:20px; max-width:1000px; margin:0 auto; }
+  .screen { display:none; } .screen.active { display:block; }
+  h2 { font-size:15px; color:var(--sub); text-transform:uppercase; letter-spacing:1px; margin:0 0 12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:16px; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  input { background:#0d1119; border:1px solid var(--line); color:var(--txt); padding:10px 12px;
+          border-radius:9px; font-size:14px; width:90px; }
+  button.act { background:var(--pri); color:#fff; border:none; padding:10px 16px; border-radius:9px;
+               cursor:pointer; font-size:14px; font-weight:600; }
+  button.act:hover { filter:brightness(1.1); }
+  button.ghost { background:transparent; border:1px solid var(--line); color:var(--txt);
+                 padding:8px 14px; border-radius:9px; cursor:pointer; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:12px; }
+  .menu-item { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .menu-item .name { font-weight:600; margin-bottom:4px; }
+  .menu-item .price { color:var(--warn); font-size:18px; font-weight:700; margin-bottom:10px; }
+  .badge { display:inline-block; padding:3px 9px; border-radius:20px; font-size:12px; background:#26304a; color:var(--blue); }
+  .pill { font-size:12px; padding:2px 8px; border-radius:6px; background:#202a1c; color:var(--ok); }
+  .empty { color:var(--sub); padding:30px; text-align:center; border:1px dashed var(--line); border-radius:12px; }
+  .order-banner { background:linear-gradient(90deg,#2a1a14,#1a2030); border:1px solid var(--pri);
+                  border-radius:12px; padding:12px 16px; margin-bottom:16px; font-size:14px; }
+  .order-banner b { color:var(--pri); }
+  .item-line { display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid var(--line); font-size:14px; }
+  .toast { position:fixed; bottom:24px; left:50%; transform:translateX(-50%); background:#222a3d;
+           border:1px solid var(--line); padding:12px 20px; border-radius:10px; font-size:14px;
+           opacity:0; transition:.3s; pointer-events:none; }
+  .toast.show { opacity:1; }
+  .toast.err { border-color:#ef4444; color:#fca5a5; }
+  small.k { color:var(--sub); }
+</style>
+</head>
+<body>
+<header>
+  <h1>🍣 壽司點餐系統</h1>
+  <div class="tabs">
+    <button class="tab active" data-screen="order">🍽️ 點餐台</button>
+    <button class="tab" data-screen="kitchen">🔥 廚房</button>
+    <button class="tab" data-screen="cashier">💰 收銀台</button>
+  </div>
+  <span class="status" id="conn">連線中…</span>
+</header>
+
+<main>
+  <!-- ========== 點餐台 ========== -->
+  <section class="screen active" id="screen-order">
+    <div id="orderBanner" class="order-banner" style="display:none"></div>
+
+    <div class="card">
+      <h2>入座</h2>
+      <div class="row">
+        <span>桌號</span><input id="tableNo" type="number" placeholder="3" value="1">
+        <span>人數</span><input id="people" type="number" placeholder="2" value="2">
+        <button class="act" onclick="seat()">入座，開新訂單</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>菜單（點餐）</h2>
+      <div id="menuGrid" class="grid"><div class="empty">載入菜單中…</div></div>
+    </div>
+
+    <div class="card">
+      <h2>本桌已點</h2>
+      <div id="myItems"><div class="empty">尚未點餐</div></div>
+      <div class="row" style="margin-top:14px; justify-content:flex-end">
+        <button class="act" onclick="checkout()">🧾 我要結帳</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== 廚房 ========== -->
+  <section class="screen" id="screen-kitchen">
+    <h2>未出餐的餐點（每 3 秒自動刷新）</h2>
+    <div id="kitchenList"><div class="empty">載入中…</div></div>
+  </section>
+
+  <!-- ========== 收銀台 ========== -->
+  <section class="screen" id="screen-cashier">
+    <h2>結帳中的訂單（每 3 秒自動刷新）</h2>
+    <div id="cashierList"><div class="empty">載入中…</div></div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const API = "http://127.0.0.1:8000/api";
+let currentOrderId = null;
+
+// ---- 共用：呼叫後端 ----
+async function api(method, path, body) {
+  const res = await fetch(API + path, {
+    method,
+    headers: { "Content-Type":"application/json", "Accept":"application/json" },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.message || ("HTTP " + res.status));
+  return json.data;   // 後端成功格式是 { status_code, data }
+}
+function toast(msg, isErr=false) {
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.className = "toast show" + (isErr ? " err" : "");
+  setTimeout(() => t.className = "toast", 2200);
+}
+
+// ---- 分頁切換 ----
+document.querySelectorAll(".tab").forEach(tab => {
+  tab.onclick = () => {
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    document.querySelectorAll(".screen").forEach(s => s.classList.remove("active"));
+    tab.classList.add("active");
+    document.getElementById("screen-" + tab.dataset.screen).classList.add("active");
+  };
+});
+
+// ========== 點餐台 ==========
+async function seat() {
+  const table_no = +document.getElementById("tableNo").value;
+  const people   = +document.getElementById("people").value;
+  try {
+    const order = await api("POST", "/orders/start", { table_no, people });
+    currentOrderId = order.id;
+    document.getElementById("orderBanner").style.display = "block";
+    document.getElementById("orderBanner").innerHTML =
+      `目前訂單 <b>#${order.id}</b> ｜ ${order.table_no} 號桌 ｜ ${order.people} 人 ｜ 狀態：${order.status}`;
+    document.getElementById("myItems").innerHTML = '<div class="empty">尚未點餐</div>';
+    toast(`入座成功，訂單 #${order.id}`);
+  } catch (e) { toast(e.message, true); }
+}
+
+let myItems = [];
+async function loadMenu() {
+  try {
+    const menu = await api("GET", "/menu");
+    document.getElementById("conn").textContent = "● 已連線 8000";
+    document.getElementById("menuGrid").innerHTML = menu.map(m => `
+      <div class="menu-item">
+        <div class="name">${m.name}</div>
+        <div class="price">$${m.price}</div>
+        <div class="row">
+          <input type="number" min="1" value="1" id="qty-${m.id}" style="width:60px">
+          <button class="act" style="padding:8px 12px" onclick="addItem('${m.name}', ${m.price}, ${m.id})">+ 點</button>
+        </div>
+      </div>`).join("");
+  } catch (e) {
+    document.getElementById("conn").textContent = "✕ 連不到 8000";
+    document.getElementById("menuGrid").innerHTML = `<div class="empty">連不到後端：${e.message}<br>請確認 php artisan serve 跑在 8000</div>`;
+  }
+}
+async function addItem(name, price, menuId) {
+  if (!currentOrderId) return toast("請先入座開訂單", true);
+  const qty = +document.getElementById("qty-" + menuId).value || 1;
+  try {
+    await api("POST", "/orders/items", { order_id: currentOrderId, item_name: name, item_quantity: qty });
+    myItems.push({ name, price, qty });
+    renderMyItems();
+    toast(`已點 ${name} ×${qty}`);
+  } catch (e) { toast(e.message, true); }
+}
+function renderMyItems() {
+  const box = document.getElementById("myItems");
+  if (!myItems.length) { box.innerHTML = '<div class="empty">尚未點餐</div>'; return; }
+  let total = 0;
+  box.innerHTML = myItems.map(i => {
+    total += i.price * i.qty;
+    return `<div class="item-line"><span>${i.name} <small class="k">×${i.qty}</small></span><span>$${i.price * i.qty}</span></div>`;
+  }).join("") + `<div class="item-line" style="border:none;font-weight:700"><span>合計</span><span style="color:var(--warn)">$${total}</span></div>`;
+}
+async function checkout() {
+  if (!currentOrderId) return toast("還沒有訂單", true);
+  try {
+    const order = await api("POST", "/orders/checkout", { order_id: currentOrderId });
+    toast(`訂單 #${order.id} 結帳中，總額 $${order.total_price}，請至收銀台`);
+    currentOrderId = null; myItems = [];
+    document.getElementById("orderBanner").style.display = "none";
+    renderMyItems();
+  } catch (e) { toast(e.message, true); }   // 例：還有餐沒出，會被擋
+}
+
+// ========== 廚房 ==========
+async function loadKitchen() {
+  try {
+    const items = await api("GET", "/kitchen/orders");
+    const box = document.getElementById("kitchenList");
+    if (!items.length) { box.innerHTML = '<div class="empty">目前沒有待出餐的餐點 🎉</div>'; return; }
+    box.innerHTML = `<div class="grid">` + items.map(it => `
+      <div class="card" style="margin:0">
+        <div class="badge">訂單 #${it.order_id}</div>
+        <div style="font-size:18px;font-weight:700;margin:10px 0 4px">${it.item_name}</div>
+        <div style="color:var(--sub);margin-bottom:12px">數量 ×${it.item_quantity}</div>
+        <button class="act" style="width:100%" onclick="serve(${it.id})">✅ 出餐</button>
+      </div>`).join("") + `</div>`;
+  } catch (e) { /* 靜默，連線狀態列會顯示 */ }
+}
+async function serve(id) {
+  try { await api("POST", "/orders/serve", { id }); toast("已出餐"); loadKitchen(); }
+  catch (e) { toast(e.message, true); }
+}
+
+// ========== 收銀台 ==========
+async function loadCashier() {
+  try {
+    const orders = await api("GET", "/cashier/orders");
+    const box = document.getElementById("cashierList");
+    if (!orders.length) { box.innerHTML = '<div class="empty">目前沒有待收款的訂單</div>'; return; }
+    box.innerHTML = `<div class="grid">` + orders.map(o => `
+      <div class="card" style="margin:0">
+        <div class="badge">訂單 #${o.id}</div>
+        <div style="font-size:16px;font-weight:600;margin:10px 0">${o.table_no} 號桌 ｜ ${o.people} 人</div>
+        <div style="font-size:24px;font-weight:800;color:var(--warn);margin-bottom:12px">$${o.total_price}</div>
+        <span class="pill">${o.status}</span>
+        <button class="act" style="width:100%;margin-top:12px" onclick="pay(${o.id})">💵 收款</button>
+      </div>`).join("") + `</div>`;
+  } catch (e) {}
+}
+async function pay(orderId) {
+  try {
+    const bill = await api("POST", "/orders/payment", { order_id: orderId });
+    const lines = bill.items.map(i => `${i.item_name} ×${i.item_quantity}`).join("、");
+    toast(`✅ ${bill.table_no}號桌 已收款 $${bill.total_price}（${lines}）`);
+    loadCashier();
+  } catch (e) { toast(e.message, true); }
+}
+
+// ---- 啟動 ----
+loadMenu();
+loadKitchen();
+loadCashier();
+setInterval(loadKitchen, 3000);   // 廚房輪詢
+setInterval(loadCashier, 3000);   // 收銀輪詢
+</script>
+</body>
+</html>

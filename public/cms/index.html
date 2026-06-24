@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CMS 練習後台前端</title>
+<!--
+  ============================================================================
+  這是一個「純前端」練習用後台，沒有任何 build 步驟，瀏覽器直接打開即可。
+  它的工作只有一件事：照著你學的 API 規格，呼叫你即將自己寫的後端。
+
+  你寫後端三層（Controller -> Service -> Repository）時，這支前端就是你的
+  「測試客戶端」。每寫好一個端點，回來這裡點一下就能驗。
+
+  === 前端預期的 API 契約（你後端要做到這樣，前端才會動）===
+  全部回應都要是 CmsResponse 格式：
+    { "status_code": "0x00000000", "data": ..., "message": null }
+    status_code 等於 "0x00000000" 代表成功，其它都當失敗。
+
+  1) 登入   POST /api/cms_backend/login
+     送  { username, password }
+     收  data: { token, token_type:"bearer", expires_in }
+
+  2) 列表   GET  /api/cms_backend/system_api_config?keyword=&enable_statuses[]=&page=&number_per_page=
+     需帶  Authorization: Bearer <token>
+     收  分頁格式: { data:[...], total, current_page, number_per_page, total_page }
+
+  3) 單筆   GET  /api/cms_backend/system_api_config/{id}
+     收  data: { id, source, app_id, aes_key, sign_key, enable_status, enable_status_text, ... }
+
+  4) 新增   POST /api/cms_backend/system_api_config
+     送  { source, app_id, aes_key, sign_key, enable_status }
+
+  5) 修改   POST /api/cms_backend/system_api_config/{id}
+     送  { aes_key, sign_key, enable_status }   (source / app_id 不可改)
+
+  6) 刪除   DELETE /api/cms_backend/system_api_config/{id}
+     收  data: true
+  ============================================================================
+-->
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: "Segoe UI", "Microsoft JhengHei", sans-serif;
+    background: #f1f5f9; color: #1e293b;
+  }
+  .hidden { display: none !important; }
+  button { cursor: pointer; font-size: 14px; border-radius: 6px; border: 1px solid transparent; padding: 8px 14px; }
+  .btn-primary { background: #2563eb; color: #fff; }
+  .btn-primary:hover { background: #1d4ed8; }
+  .btn-ghost { background: #fff; border-color: #cbd5e1; color: #334155; }
+  .btn-ghost:hover { background: #f8fafc; }
+  .btn-danger { background: #dc2626; color: #fff; }
+  .btn-danger:hover { background: #b91c1c; }
+  input, select {
+    width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1;
+    border-radius: 6px; font-size: 14px; background: #fff;
+  }
+  label { display: block; font-size: 13px; color: #475569; margin-bottom: 4px; }
+  .field { margin-bottom: 14px; }
+
+  /* 登入畫面 */
+  #login-screen {
+    min-height: 100vh; display: flex; align-items: center; justify-content: center;
+  }
+  #login-screen .card { width: 340px; }
+  .card {
+    background: #fff; border-radius: 12px; padding: 24px;
+    box-shadow: 0 4px 12px rgba(0,0,0,.06);
+  }
+  h1 { font-size: 20px; margin: 0 0 18px; }
+
+  /* 主畫面 */
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    background: #fff; padding: 14px 24px; border-bottom: 1px solid #e2e8f0;
+  }
+  .topbar .who { font-size: 13px; color: #64748b; }
+  .wrap { max-width: 1000px; margin: 24px auto; padding: 0 16px; }
+
+  .toolbar { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 16px; }
+  .toolbar .field { margin-bottom: 0; }
+  .toolbar .grow { flex: 1; min-width: 180px; }
+
+  table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 10px; overflow: hidden; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #eef2f7; font-size: 14px; }
+  th { background: #f8fafc; color: #475569; font-weight: 600; }
+  tr:last-child td { border-bottom: none; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; }
+  .tag-on { background: #dcfce7; color: #166534; }
+  .tag-off { background: #fee2e2; color: #991b1b; }
+  .row-actions { display: flex; gap: 6px; }
+  .row-actions button { padding: 5px 10px; font-size: 13px; }
+
+  .pager { display: flex; gap: 10px; align-items: center; justify-content: center; margin-top: 16px; }
+
+  /* 彈窗 */
+  .modal-mask {
+    position: fixed; inset: 0; background: rgba(15,23,42,.45);
+    display: flex; align-items: center; justify-content: center; padding: 16px;
+  }
+  .modal { width: 420px; max-width: 100%; }
+  .modal h2 { font-size: 17px; margin: 0 0 16px; }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+
+  /* 提示訊息 */
+  #toast {
+    position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
+    padding: 10px 18px; border-radius: 8px; color: #fff; font-size: 14px;
+    box-shadow: 0 4px 12px rgba(0,0,0,.15); z-index: 50;
+  }
+  #toast.ok { background: #16a34a; }
+  #toast.err { background: #dc2626; }
+  .muted { color: #94a3b8; font-size: 13px; }
+  .empty { text-align: center; padding: 28px; color: #94a3b8; }
+</style>
+</head>
+<body>
+
+<!-- 提示訊息（成功綠 / 失敗紅），由 JS 控制顯示 -->
+<div id="toast" class="hidden"></div>
+
+<!-- ===================== 登入畫面 ===================== -->
+<div id="login-screen">
+  <div class="card">
+    <h1>CMS 練習後台 登入</h1>
+    <div class="field">
+      <label>帳號 username</label>
+      <input id="login-username" autocomplete="username" placeholder="輸入帳號">
+    </div>
+    <div class="field">
+      <label>密碼 password</label>
+      <input id="login-password" type="password" autocomplete="current-password" placeholder="輸入密碼">
+    </div>
+    <button class="btn-primary" style="width:100%" onclick="doLogin()">登入</button>
+    <p class="muted" style="margin-top:14px">
+      登入會打 <code>POST /api/cms_backend/login</code>，成功後把回傳的 token 存進瀏覽器 localStorage。
+    </p>
+  </div>
+</div>
+
+<!-- ===================== 主畫面 ===================== -->
+<div id="main-screen" class="hidden">
+  <div class="topbar">
+    <strong>System API Config 管理</strong>
+    <div>
+      <span class="who" id="who"></span>
+      <button class="btn-ghost" onclick="doLogout()">登出</button>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <!-- 查詢工具列：對應 index() 的 keyword / enable_statuses / number_per_page -->
+    <div class="toolbar">
+      <div class="field grow">
+        <label>關鍵字（id / source / app_id）</label>
+        <input id="f-keyword" placeholder="輸入關鍵字" onkeydown="if(event.key==='Enter')reload(1)">
+      </div>
+      <div class="field">
+        <label>啟用狀態</label>
+        <select id="f-status">
+          <option value="">全部</option>
+          <option value="1">啟用</option>
+          <option value="0">停用</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>每頁筆數</label>
+        <select id="f-perpage">
+          <option>10</option>
+          <option>15</option>
+          <option>30</option>
+        </select>
+      </div>
+      <button class="btn-ghost" onclick="reload(1)">查詢</button>
+      <button class="btn-primary" onclick="openCreate()">＋ 新增</button>
+    </div>
+
+    <!-- 列表 -->
+    <table>
+      <thead>
+        <tr>
+          <th style="width:60px">ID</th>
+          <th>Source</th>
+          <th>App ID</th>
+          <th style="width:90px">狀態</th>
+          <th style="width:160px">更新時間</th>
+          <th style="width:150px">操作</th>
+        </tr>
+      </thead>
+      <tbody id="tbody">
+        <tr><td colspan="6" class="empty">載入中…</td></tr>
+      </tbody>
+    </table>
+
+    <!-- 分頁 -->
+    <div class="pager">
+      <button class="btn-ghost" id="prev" onclick="reload(state.page-1)">← 上一頁</button>
+      <span class="muted" id="page-info"></span>
+      <button class="btn-ghost" id="next" onclick="reload(state.page+1)">下一頁 →</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== 新增 / 編輯 彈窗 ===================== -->
+<div id="modal-mask" class="modal-mask hidden">
+  <div class="card modal">
+    <h2 id="modal-title">新增 API 參數</h2>
+
+    <!-- 編輯時 source / app_id 唯讀（後端 update 也不收這兩個欄位） -->
+    <div class="field">
+      <label>Source（來源）</label>
+      <input id="m-source">
+    </div>
+    <div class="field">
+      <label>App ID</label>
+      <input id="m-app_id">
+    </div>
+    <div class="field">
+      <label>AES Key</label>
+      <input id="m-aes_key" placeholder="可留空">
+    </div>
+    <div class="field">
+      <label>Sign Key</label>
+      <input id="m-sign_key" placeholder="可留空">
+    </div>
+    <div class="field">
+      <label>啟用狀態</label>
+      <select id="m-enable_status">
+        <option value="1">啟用</option>
+        <option value="0">停用</option>
+      </select>
+    </div>
+
+    <div class="modal-actions">
+      <button class="btn-ghost" onclick="closeModal()">取消</button>
+      <button class="btn-primary" onclick="submitModal()">儲存</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ============================================================================
+//  全域設定與狀態
+// ============================================================================
+
+// API 根路徑。因為這支 HTML 就放在後端的 public/ 底下，跟 API 同源，
+// 所以用相對路徑即可，不會有跨網域(CORS)問題。
+const API_BASE = '/api/cms_backend';
+
+// localStorage 的 key，用來把 JWT token 存在瀏覽器（重新整理也不會掉）。
+const TOKEN_KEY = 'cms_practice_token';
+
+// 列表的目前狀態：分頁頁碼、最後一頁，供「上一頁/下一頁」判斷用。
+const state = { page: 1, lastPage: 1 };
+
+// 編輯中的那筆 id；null 代表目前是「新增」模式。
+let editingId = null;
+
+
+// ============================================================================
+//  共用：fetch 包裝（統一帶 token、統一解析 CmsResponse）
+// ============================================================================
+
+function getToken() { return localStorage.getItem(TOKEN_KEY); }
+
+/**
+ * 對後端發一個請求並回傳 data 欄位。
+ * - 自動帶上 Authorization: Bearer <token>
+ * - 自動把 body 轉成 JSON
+ * - 自動解析 CmsResponse：status_code 必須是 "0x00000000" 才算成功
+ *
+ * @param method  'GET' | 'POST' | 'DELETE' ...
+ * @param path    例如 '/system_api_config'
+ * @param body    物件，會被 JSON 序列化（GET 時傳 null）
+ * @returns       後端回傳的 data（整包，含分頁欄位時為整個 json）
+ */
+async function api(method, path, body = null) {
+  const headers = { 'Accept': 'application/json' };
+  const token = getToken();
+  if (token) headers['Authorization'] = 'Bearer ' + token;
+  if (body !== null) headers['Content-Type'] = 'application/json';
+
+  const res = await fetch(API_BASE + path, {
+    method,
+    headers,
+    body: body !== null ? JSON.stringify(body) : null,
+  });
+
+  // 401 通常是 token 失效 / 未登入，踢回登入頁。
+  if (res.status === 401) {
+    localStorage.removeItem(TOKEN_KEY);
+    showLogin();
+    throw new Error('登入逾時，請重新登入');
+  }
+
+  let json;
+  try { json = await res.json(); }
+  catch { throw new Error('伺服器回傳的不是 JSON（HTTP ' + res.status + '）'); }
+
+  // 後端的成功碼。失敗時把 message 丟出來顯示。
+  if (json.status_code !== '0x00000000') {
+    throw new Error(json.message || ('請求失敗（' + json.status_code + '）'));
+  }
+
+  // 分頁回應會在最外層直接帶 total / current_page，所以整包回傳；
+  // 一般回應則回 data 欄位。
+  return json;
+}
+
+
+// ============================================================================
+//  畫面切換 & 提示
+// ============================================================================
+
+function showLogin() {
+  document.getElementById('login-screen').classList.remove('hidden');
+  document.getElementById('main-screen').classList.add('hidden');
+}
+
+function showMain() {
+  document.getElementById('login-screen').classList.add('hidden');
+  document.getElementById('main-screen').classList.remove('hidden');
+  reload(1);
+}
+
+let toastTimer = null;
+function toast(msg, ok = true) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className = ok ? 'ok' : 'err';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+}
+
+
+// ============================================================================
+//  登入 / 登出
+// ============================================================================
+
+async function doLogin() {
+  const username = document.getElementById('login-username').value.trim();
+  const password = document.getElementById('login-password').value;
+  if (!username || !password) return toast('請輸入帳號與密碼', false);
+
+  try {
+    // POST /api/cms_backend/login  送 { username, password }
+    const json = await api('POST', '/login', { username, password });
+    const token = json.data.token;            // 後端回 data: { token, ... }
+    localStorage.setItem(TOKEN_KEY, token);
+    document.getElementById('who').textContent = username;
+    toast('登入成功');
+    showMain();
+  } catch (e) {
+    toast(e.message, false);
+  }
+}
+
+async function doLogout() {
+  try { await api('POST', '/logout'); } catch (_) { /* 後端沒實作也沒關係，照樣清掉本地 token */ }
+  localStorage.removeItem(TOKEN_KEY);
+  toast('已登出');
+  showLogin();
+}
+
+
+// ============================================================================
+//  列表（index）
+// ============================================================================
+
+async function reload(page) {
+  if (page < 1) return;
+  const keyword = document.getElementById('f-keyword').value.trim();
+  const status = document.getElementById('f-status').value;   // '' | '1' | '0'
+  const perPage = document.getElementById('f-perpage').value;
+
+  // 組查詢字串，對應後端 index() 讀的那幾個參數。
+  const params = new URLSearchParams();
+  if (keyword) params.set('keyword', keyword);
+  if (status !== '') params.append('enable_statuses[]', status); // 後端收陣列
+  params.set('number_per_page', perPage);
+  params.set('page', page);
+
+  const tbody = document.getElementById('tbody');
+  tbody.innerHTML = '<tr><td colspan="6" class="empty">載入中…</td></tr>';
+
+  try {
+    const json = await api('GET', '/system_api_config?' + params.toString());
+    renderRows(json.data || []);
+    state.page = json.current_page || page;
+    state.lastPage = json.total_page || 1;
+    document.getElementById('page-info').textContent =
+      `第 ${state.page} / ${state.lastPage} 頁，共 ${json.total ?? 0} 筆`;
+    document.getElementById('prev').disabled = state.page <= 1;
+    document.getElementById('next').disabled = state.page >= state.lastPage;
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="6" class="empty">${e.message}</td></tr>`;
+  }
+}
+
+function renderRows(rows) {
+  const tbody = document.getElementById('tbody');
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="6" class="empty">沒有資料</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map(r => `
+    <tr>
+      <td>${r.id}</td>
+      <td>${escapeHtml(r.source)}</td>
+      <td>${escapeHtml(r.app_id)}</td>
+      <td>${r.enable_status == 1
+            ? '<span class="tag tag-on">啟用</span>'
+            : '<span class="tag tag-off">停用</span>'}</td>
+      <td class="muted">${r.updated_at || '-'}</td>
+      <td class="row-actions">
+        <button class="btn-ghost" onclick="openEdit(${r.id})">編輯</button>
+        <button class="btn-danger" onclick="doDelete(${r.id}, '${escapeHtml(r.source)}')">刪除</button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+
+// ============================================================================
+//  新增 / 編輯 彈窗
+// ============================================================================
+
+function openCreate() {
+  editingId = null;
+  document.getElementById('modal-title').textContent = '新增 API 參數';
+  // 清空欄位；新增時 source / app_id 可編輯
+  document.getElementById('m-source').value = '';
+  document.getElementById('m-app_id').value = '';
+  document.getElementById('m-aes_key').value = '';
+  document.getElementById('m-sign_key').value = '';
+  document.getElementById('m-enable_status').value = '1';
+  document.getElementById('m-source').readOnly = false;
+  document.getElementById('m-app_id').readOnly = false;
+  document.getElementById('modal-mask').classList.remove('hidden');
+}
+
+async function openEdit(id) {
+  editingId = id;
+  document.getElementById('modal-title').textContent = '編輯 API 參數 #' + id;
+  try {
+    // 先抓單筆把欄位填進去：GET /system_api_config/{id}
+    const json = await api('GET', '/system_api_config/' + id);
+    const d = json.data;
+    document.getElementById('m-source').value = d.source || '';
+    document.getElementById('m-app_id').value = d.app_id || '';
+    document.getElementById('m-aes_key').value = d.aes_key || '';
+    document.getElementById('m-sign_key').value = d.sign_key || '';
+    document.getElementById('m-enable_status').value = String(d.enable_status);
+    // 編輯時 source / app_id 不可改（後端 update 也不收）
+    document.getElementById('m-source').readOnly = true;
+    document.getElementById('m-app_id').readOnly = true;
+    document.getElementById('modal-mask').classList.remove('hidden');
+  } catch (e) {
+    toast(e.message, false);
+  }
+}
+
+function closeModal() {
+  document.getElementById('modal-mask').classList.add('hidden');
+}
+
+async function submitModal() {
+  const enable_status = parseInt(document.getElementById('m-enable_status').value, 10);
+  const aes_key = document.getElementById('m-aes_key').value;
+  const sign_key = document.getElementById('m-sign_key').value;
+
+  try {
+    if (editingId === null) {
+      // 新增：POST /system_api_config  送全部欄位
+      const source = document.getElementById('m-source').value.trim();
+      const app_id = document.getElementById('m-app_id').value.trim();
+      if (!source || !app_id) return toast('Source 與 App ID 必填', false);
+      await api('POST', '/system_api_config', { source, app_id, aes_key, sign_key, enable_status });
+      toast('新增成功');
+    } else {
+      // 修改：POST /system_api_config/{id}  只送可改欄位
+      await api('POST', '/system_api_config/' + editingId, { aes_key, sign_key, enable_status });
+      toast('更新成功');
+    }
+    closeModal();
+    reload(state.page);
+  } catch (e) {
+    toast(e.message, false);
+  }
+}
+
+
+// ============================================================================
+//  刪除（destroy）—— 就是你正在練的功能
+// ============================================================================
+
+async function doDelete(id, source) {
+  if (!confirm(`確定要刪除 #${id}（${source}）嗎？`)) return;
+  try {
+    // DELETE /system_api_config/{id}
+    await api('DELETE', '/system_api_config/' + id);
+    toast('刪除成功');
+    // 如果刪掉後當頁變空，往前一頁退；否則留在原頁重載
+    const goPage = (document.querySelectorAll('#tbody tr').length <= 1 && state.page > 1)
+      ? state.page - 1 : state.page;
+    reload(goPage);
+  } catch (e) {
+    toast(e.message, false);
+  }
+}
+
+
+// ============================================================================
+//  小工具 & 啟動
+// ============================================================================
+
+// 防止 source / app_id 內含特殊字元破壞 HTML（基本的 XSS 防護）
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+}
+
+// 一進頁面：有 token 就直接進主畫面，否則顯示登入。
+if (getToken()) showMain(); else showLogin();
+</script>
+</body>
+</html>
